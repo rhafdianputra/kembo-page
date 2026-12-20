@@ -559,6 +559,16 @@
     .admin-gear span{display:none;}
     .admin-gear{padding:13px;}
   }
+  .gh-status{background:var(--canvas-soft);border-radius:8px;padding:12px 14px;font-size:13px;margin-bottom:16px;line-height:1.5;}
+  .gh-status.on{background:#E6F0E3;color:var(--forest-deep);}
+  .gh-status.off{background:#FFF4E5;color:#7A4A12;}
+  .gh-status a,#ghMsg a{color:var(--forest-mid);font-weight:700;}
+  .check-line{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:4px;}
+  .check-line input{width:18px;height:18px;accent-color:var(--ember);}
+  .gh-help summary{font-size:14px;}
+  .gh-help ol{font-size:13px;line-height:1.6;padding-left:20px;margin:12px 0;}
+  .gh-help a{color:var(--forest-mid);font-weight:700;}
+  .gh-help code{background:var(--canvas-soft);padding:1px 5px;border-radius:4px;}
 
   /* ================= HALAMAN TERPISAH ================= */
   section[data-page]:not(.page-on){display:none!important;}
@@ -887,6 +897,7 @@
       <button class="admin-tab" data-tab="kiriman" id="tabKiriman" onclick="switchTab('kiriman')">Kiriman Pengunjung</button>
       <button class="admin-tab" data-tab="kontak" onclick="switchTab('kontak')">Kontak &amp; Footer</button>
       <button class="admin-tab" data-tab="cadangan" onclick="switchTab('cadangan')">Publikasi &amp; Cadangan</button>
+      <button class="admin-tab" data-tab="github" onclick="switchTab('github')">Koneksi GitHub</button>
       <button class="admin-tab" data-tab="akun" onclick="switchTab('akun')">Akun Admin</button>
       <button class="admin-logout" onclick="closeAdmin()">← Kembali ke Website</button>
       <button class="admin-logout" onclick="logoutAdmin()">⎋ Keluar (Logout)</button>
@@ -1548,9 +1559,19 @@ async function doSave(){
   if(msg) msg.textContent = 'Menyimpan…';
   const ok = await saveContent();
   renderPublic();
+  const gh = ok ? await ghAutoOn() : false;
   if(msg){
-    msg.textContent = ok ? (driveOn() ? 'Tersimpan ✓' : 'Tersimpan ✓ di browser ini') : 'Gagal menyimpan. Mungkin foto terlalu banyak/besar untuk penyimpanan browser — coba hapus beberapa foto.';
+    msg.textContent = ok ? (driveOn() ? 'Tersimpan ✓' : gh ? 'Tersimpan ✓ · mengunggah ke GitHub…' : 'Tersimpan ✓ di browser ini') : 'Gagal menyimpan. Mungkin foto terlalu banyak/besar untuk penyimpanan browser — coba hapus beberapa foto.';
     msg.className = 'save-msg ' + (ok ? '' : 'err');
+  }
+  if(gh){
+    const r = await ghPublish();
+    if(msg){
+      msg.textContent = r.ok ? 'Tersimpan ✓ · terbit di GitHub ✓ (website berubah ±1 menit lagi)' : 'Tersimpan di browser, tapi gagal unggah ke GitHub: ' + r.error;
+      msg.className = 'save-msg ' + (r.ok ? '' : 'err');
+    }
+    if(r.ok) setTimeout(()=>{ if(msg) msg.textContent=''; }, 6000);
+    return;
   }
   setTimeout(()=>{ if(msg && ok) msg.textContent=''; }, 3500);
 }
@@ -1782,8 +1803,46 @@ const TAB_RENDERERS = {
     </div>
     <p class="mode-note">Catatan: login ini pengaman sederhana di sisi browser, cukup untuk mencegah pengunjung iseng, tapi bukan sistem keamanan server. Setelah mengganti kata sandi, unduh ulang website (menu Publikasi) agar kata sandi baru juga berlaku di file yang diunggah.</p>
   `,
+  github: ()=>{
+    setTimeout(ghFillForm, 0);
+    return `
+    ${head('Koneksi GitHub', 'Sambungkan ke repository GitHub tempat website ini di-hosting. Setelah tersambung, setiap kali Anda menekan Simpan, website langsung diperbarui untuk semua pengunjung.')}
+    <div class="gh-status" id="ghStatus">Memuat pengaturan…</div>
+    <div class="card-editor">
+      <div class="card-editor-head"><b>Pengaturan</b></div>
+      <div class="field-row">
+        <div class="field"><label for="gh_owner">Pemilik (username / organisasi GitHub)</label><input id="gh_owner" placeholder="contoh: kempingbocah" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="gh_repo">Nama repository</label><input id="gh_repo" placeholder="contoh: kempingbocah.github.io" autocapitalize="none" spellcheck="false"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label for="gh_branch">Branch</label><input id="gh_branch" placeholder="main" autocapitalize="none" spellcheck="false"></div>
+        <div class="field"><label for="gh_path">Lokasi file di repository</label><input id="gh_path" placeholder="index.html" autocapitalize="none" spellcheck="false"></div>
+      </div>
+      <div class="field"><label for="gh_token">Token akses GitHub (fine-grained) — cukup tempel token di sini</label><input type="password" id="gh_token" placeholder="github_pat_…" autocomplete="off" spellcheck="false">
+        <div class="field-hint">Token hanya disimpan di browser ini dan <b>tidak pernah</b> ikut masuk ke file website.</div></div>
+      <label class="check-line"><input type="checkbox" id="gh_auto"> Terbitkan otomatis ke GitHub setiap kali menekan <b>Simpan Perubahan</b></label>
+      <div class="btn-line" style="margin-top:14px">
+        <button class="btn-save" onclick="ghSaveForm()">Simpan Pengaturan</button>
+        <button class="btn-secondary" onclick="ghTest()">Uji Koneksi</button>
+        <button class="btn-secondary" onclick="ghPublishNow()">Terbitkan Sekarang</button>
+        <button class="btn-remove" onclick="ghDisconnect()">Putuskan</button>
+      </div>
+      <div class="save-msg" id="ghMsg" style="margin-top:12px"></div>
+    </div>
+    <details class="card-editor gh-help">
+      <summary><b>Cara membuat token (sekali saja, ±3 menit)</b></summary>
+      <ol>
+        <li>Login GitHub, buka <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Settings → Developer settings → Fine-grained tokens → Generate new token</a>.</li>
+        <li>Isi nama (mis. <i>Dashboard Kemping Bocah</i>) dan masa berlaku (mis. 1 tahun).</li>
+        <li><b>Repository access</b>: pilih <i>Only select repositories</i>, lalu pilih repository website.</li>
+        <li><b>Permissions → Repository permissions → Contents</b>: pilih <i>Read and write</i>. (Opsional: <i>Pages</i> → Read-only, supaya status GitHub Pages ikut tampil.)</li>
+        <li>Klik <b>Generate token</b>, salin token <code>github_pat_…</code>, tempel di kolom di atas, lalu klik <b>Uji Koneksi</b>.</li>
+      </ol>
+      <p class="field-hint">Website harus di-hosting dari repository itu, misalnya lewat <b>GitHub Pages</b> (Settings → Pages → Deploy from a branch → main / root) atau Netlify/Vercel yang tersambung ke repository. Domain sendiri seperti kempingbocah.my.id bisa diatur di halaman Pages.</p>
+    </details>`;
+  },
   cadangan: ()=>`
-    ${head('Publikasi & Cadangan', driveOn() ? 'Konten tersimpan di Google Drive dan langsung tampil untuk semua pengunjung.' : 'Perubahan yang disimpan baru tampil di browser ini. Agar semua pengunjung melihatnya, unduh website lalu unggah ke hosting.')}
+    ${head('Publikasi & Cadangan', driveOn() ? 'Konten tersimpan di Google Drive dan langsung tampil untuk semua pengunjung.' : 'Perubahan yang disimpan baru tampil di browser ini. Agar semua pengunjung melihatnya, sambungkan menu Koneksi GitHub (otomatis), atau unduh website lalu unggah ke hosting secara manual.')}
     <div class="card-editor">
       <div class="card-editor-head"><b>1. Unduh website dengan konten terbaru</b></div>
       <p class="field-hint">Menghasilkan satu file HTML berisi semua teks dan foto terbaru. Unggah file ini ke hosting (ganti file <b>index.html</b> yang lama) supaya perubahan tampil untuk semua pengunjung.</p>
@@ -1890,6 +1949,142 @@ async function saveAccount(){
   const ok = await saveContent();
   say(ok ? 'Akun tersimpan ✓' : 'Gagal menyimpan.', !ok);
   ['a_old','a_new','a_new2'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+}
+
+/* ======================= KONEKSI GITHUB =======================
+   Token & pengaturan hanya disimpan di browser admin (kunci 'kb-github'),
+   tidak pernah dimasukkan ke konten / file website yang diterbitkan. */
+/* Repository website Kemping Bocah (bisa diganti di menu Koneksi GitHub) */
+const GH_DEFAULT = {owner:'rhafdianputra', repo:'kembo-page'};
+async function ghGet(){
+  try{ const v = await kv.get('kb-github'); return v ? JSON.parse(v) : {}; }catch(e){ return {}; }
+}
+async function ghSet(cfg){ await kv.set('kb-github', JSON.stringify(cfg)); }
+function ghReady(cfg){ return !!(cfg && cfg.token && cfg.owner && cfg.repo); }
+async function ghAutoOn(){ if(driveOn()) return false; const c = await ghGet(); return ghReady(c) && c.auto!==false; }
+function ghEnc(path){ return String(path||'index.html').replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/'); }
+function ghErrText(status, j){
+  const m = (j && j.message) || '';
+  if(status===401) return 'Token salah atau sudah kedaluwarsa.';
+  if(status===403) return /rate limit/i.test(m) ? 'Terlalu banyak permintaan ke GitHub, coba lagi beberapa menit.' : 'Token tidak punya izin "Contents: Read and write" untuk repository ini.';
+  if(status===404) return 'Repository, branch, atau file tidak ditemukan (atau token tidak diberi akses ke repository ini).';
+  if(status===409) return 'Terjadi bentrok versi di GitHub, coba lagi.';
+  if(status===422) return 'GitHub menolak data: ' + m;
+  return 'GitHub error ' + status + (m ? ': ' + m : '');
+}
+async function ghReq(cfg, method, url, body){
+  let res;
+  try{
+    res = await fetch('https://api.github.com' + url, {
+      method, cache:'no-store',
+      headers: Object.assign({
+        'Authorization': 'Bearer ' + cfg.token,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      }, body ? {'Content-Type':'application/json'} : {}),
+      body: body ? JSON.stringify(body) : undefined
+    });
+  }catch(e){ const err = new Error('Tidak bisa terhubung ke GitHub. Periksa koneksi internet.'); err.status = 0; throw err; }
+  let j = null; try{ j = await res.json(); }catch(e){}
+  if(!res.ok){ const err = new Error(ghErrText(res.status, j)); err.status = res.status; throw err; }
+  return j;
+}
+function b64utf8(str){
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for(let i=0;i<bytes.length;i+=0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i+0x8000));
+  return btoa(bin);
+}
+let ghQueue = Promise.resolve();
+function ghPublish(){
+  const job = ghQueue.then(()=>ghPublishInner(), ()=>ghPublishInner());
+  ghQueue = job.catch(()=>{});
+  return job;
+}
+async function ghPublishInner(){
+  const cfg = await ghGet();
+  if(!ghReady(cfg)) return {ok:false, error:'Koneksi GitHub belum diatur.'};
+  const branch = cfg.branch || 'main', path = ghEnc(cfg.path);
+  const base = `/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}/contents/${path}`;
+  if(!content.updatedAt) content.updatedAt = Date.now();
+  const contentB64 = b64utf8(buildExportHtml());
+  for(let attempt=0; attempt<2; attempt++){
+    try{
+      let sha;
+      try{ const cur = await ghReq(cfg, 'GET', `${base}?ref=${encodeURIComponent(branch)}&_=${Date.now()}`); sha = cur && cur.sha; }
+      catch(e){ if(e.status!==404) throw e; }
+      const when = new Date().toLocaleString('id-ID', {dateStyle:'medium', timeStyle:'short'});
+      const r = await ghReq(cfg, 'PUT', base, {message:`Perbarui konten website dari dashboard (${when})`, content:contentB64, branch, sha});
+      cfg.lastPublish = Date.now();
+      cfg.lastCommit = r && r.commit ? r.commit.html_url : '';
+      await ghSet(cfg);
+      return {ok:true, commit:cfg.lastCommit};
+    }catch(e){
+      if((e.status===409 || e.status===422) && attempt===0) continue;
+      return {ok:false, error:e.message};
+    }
+  }
+}
+function ghMsg(t, bad){ const m=document.getElementById('ghMsg'); if(m){ m.innerHTML = t; m.className = 'save-msg' + (bad?' err':''); } }
+async function ghFillForm(){
+  const c = await ghGet();
+  const set = (id,v)=>{ const el=document.getElementById(id); if(el) el.value = v||''; };
+  set('gh_owner', c.owner || GH_DEFAULT.owner); set('gh_repo', c.repo || GH_DEFAULT.repo); set('gh_branch', c.branch||'main'); set('gh_path', c.path||'index.html');
+  set('gh_token', c.token);
+  const a = document.getElementById('gh_auto'); if(a) a.checked = c.auto!==false;
+  ghShowStatus(c);
+}
+function ghShowStatus(c){
+  const el = document.getElementById('ghStatus'); if(!el) return;
+  if(driveOn()){ el.className='gh-status'; el.textContent='Mode Google Drive aktif: konten sudah langsung tampil untuk semua pengunjung.'; return; }
+  if(!ghReady(c)){ el.className='gh-status off'; el.innerHTML='○ Belum tersambung. Simpan Perubahan hanya tersimpan di browser ini.'; return; }
+  const last = c.lastPublish ? new Date(c.lastPublish).toLocaleString('id-ID',{dateStyle:'medium',timeStyle:'short'}) : 'belum pernah';
+  el.className='gh-status on';
+  el.innerHTML = `● Tersambung ke <b>${esc(c.owner)}/${esc(c.repo)}</b> (${esc(c.branch||'main')}) · terbit otomatis: <b>${c.auto!==false?'aktif':'mati'}</b> · terakhir terbit: ${esc(last)}`
+    + (c.lastCommit ? ` · <a href="${escA(c.lastCommit)}" target="_blank" rel="noopener">lihat commit</a>` : '');
+}
+function ghReadForm(old){
+  const v = id=>val(id).trim();
+  let owner = v('gh_owner'), repo = v('gh_repo');
+  const m = (owner + '/' + repo).match(/github\.com\/([^\/\s]+)\/([^\/\s#?]+)/) || repo.match(/^([^\/\s]+)\/([^\/\s]+)$/);
+  if(m){ owner = m[1]; repo = m[2]; }
+  repo = repo.replace(/\.git$/,'');
+  return Object.assign({}, old, {owner, repo, branch:v('gh_branch')||'main', path:v('gh_path')||'index.html', token:v('gh_token'), auto:document.getElementById('gh_auto').checked});
+}
+async function ghSaveForm(){
+  const c = ghReadForm(await ghGet());
+  if(!ghReady(c)) return ghMsg('Lengkapi pemilik, nama repository, dan token.', true);
+  await ghSet(c); ghShowStatus(c);
+  ghMsg('Pengaturan tersimpan ✓ Klik "Uji Koneksi" untuk memastikan.');
+}
+async function ghTest(){
+  const c = ghReadForm(await ghGet());
+  if(!ghReady(c)) return ghMsg('Lengkapi pemilik, nama repository, dan token.', true);
+  ghMsg('Menguji koneksi…');
+  try{
+    const repo = await ghReq(c, 'GET', `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}`);
+    if(repo.permissions && repo.permissions.push===false) return ghMsg('Token bisa membaca repository, tapi tidak punya izin menulis. Atur "Contents: Read and write".', true);
+    await ghReq(c, 'GET', `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/branches/${encodeURIComponent(c.branch)}`);
+    let pages = '';
+    try{ const pg = await ghReq(c, 'GET', `/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/pages`); if(pg && pg.html_url) pages = ` Website GitHub Pages: <a href="${escA(pg.html_url)}" target="_blank" rel="noopener">${esc(pg.html_url)}</a>`; }
+    catch(e){ if(e.status===404) pages = ' (GitHub Pages belum aktif di repository ini. Aktifkan di Settings → Pages bila website di-hosting lewat GitHub Pages.)'; }
+    await ghSet(c); ghShowStatus(c);
+    ghMsg('Koneksi berhasil ✓ Pengaturan disimpan.' + pages);
+  }catch(e){ ghMsg(esc(e.message), true); }
+}
+async function ghPublishNow(){
+  const c = ghReadForm(await ghGet());
+  if(!ghReady(c)) return ghMsg('Lengkapi pemilik, nama repository, dan token.', true);
+  await ghSet(c);
+  ghMsg('Mengunggah website ke GitHub…');
+  const r = await ghPublish();
+  ghShowStatus(await ghGet());
+  ghMsg(r.ok ? 'Terbit ✓ Website akan berubah dalam ±1 menit.' + (r.commit?` <a href="${escA(r.commit)}" target="_blank" rel="noopener">Lihat commit</a>`:'') : esc(r.error), !r.ok);
+}
+async function ghDisconnect(){
+  if(!confirm('Putuskan koneksi GitHub dan hapus token dari browser ini?')) return;
+  await kv.del('kb-github');
+  ghFillForm(); ghMsg('Koneksi diputus. Token sudah dihapus dari browser ini.');
 }
 
 /* ======================= PUBLIKASI & CADANGAN ======================= */
@@ -2050,6 +2245,7 @@ async function approveSub(id){
   content.testimonials.push({name:s.title||'Catatan Perjalanan', since:'Oleh '+s.name+' · '+fmtMonth(s.date), quote:s.story, photos:s.photos||[]});
   const ok = await saveContent();
   if(!ok) alert('Kiriman sudah disetujui, tetapi konten gagal tersimpan. Buka menu Catatan Perjalanan lalu tekan Simpan Perubahan.');
+  else if(await ghAutoOn()){ const r = await ghPublish(); if(!r.ok) alert('Kiriman tampil di browser ini, tapi gagal unggah ke GitHub: '+r.error); }
   if(!driveOn()) await kv.del('kb-sub:'+id);
   renderPublic(); loadSubmissions();
 }
